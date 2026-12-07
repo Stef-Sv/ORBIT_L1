@@ -1,0 +1,188 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta http-equiv="X-UA-Compatible" content="IE=edge">
+        <meta name="viewport" content="initial-scale=1,user-scalable=no,maximum-scale=1,width=device-width">
+        <meta name="mobile-web-app-capable" content="yes">
+        <meta name="apple-mobile-web-app-capable" content="yes">
+        <link rel="stylesheet" href="./resources/ol.css">
+        <link rel="stylesheet" href="resources/fontawesome-all.min.css">
+        <link rel="stylesheet" href="./resources/ol-layerswitcher.css">
+        <link rel="stylesheet" href="./resources/qgis2web.css">
+        <style>
+        html, body {
+            background-color: #ffffff;
+        }
+        .ol-control > * {
+            background-color: #f8f8f8!important;
+            color: #444444!important;
+            border-radius: 0px;
+        }
+        .ol-attribution a, .gcd-gl-input::placeholder, .search-layer-input-search::placeholder {
+            color: #444444!important;
+        }
+        .search-layer-input-search {
+            background-color: #f8f8f8!important;
+        }
+        .ol-control > *:focus, .ol-control >*:hover {
+            background-color: rgba(248, 248, 248, 0.7)!important;
+        } 
+        .ol-control {
+            background-color: rgba(255,255,255,.4) !important;
+            padding: 2px !important;
+        } 
+        </style>
+
+        <style>
+        html, body, #map {
+            width: 100%;
+            height: 100%;
+            padding: 0;
+            margin: 0;
+        }
+        </style>
+        <title>Орбиты с анимацией</title>
+        <style>
+        .orbit-anim-panel {
+            position: absolute; left: 50%; bottom: 28px; transform: translateX(-50%);
+            width: min(560px, calc(100% - 20px)); box-sizing: border-box; padding: 8px 12px;
+            background: rgba(248,248,248,.93); color: #333; border-radius: 6px;
+            box-shadow: 0 1px 6px rgba(0,0,0,.35); font: 12px/1.4 sans-serif; z-index: 5;
+        }
+        .orbit-anim-panel .oa-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+        .orbit-anim-panel button { width: 30px; height: 28px; padding: 0; cursor: pointer; border: 1px solid #aaa; border-radius: 4px; background: #fff; color: #333; font-size: 13px; }
+        .orbit-anim-panel button:hover { background: #e8e8e8; }
+        .orbit-anim-panel .oa-time { font-weight: bold; font-size: 14px; font-variant-numeric: tabular-nums; }
+        .orbit-anim-panel input[type=range] { width: 100%; margin: 6px 0 4px; }
+        .orbit-anim-panel .oa-info { display: flex; flex-direction: column; margin: 2px 0 6px; }
+        .orbit-anim-panel label { display: inline-flex; align-items: center; gap: 4px; }
+        .orbit-anim-panel select { font-size: 12px; }
+        </style>
+    </head>
+    <body>
+        <div id="map">
+            <div id="popup" class="ol-popup">
+                <a href="#" id="popup-closer" class="ol-popup-closer"></a>
+                <div id="popup-content"></div>
+            </div>
+        </div>
+        <script src="resources/qgis2web_expressions.js"></script>
+        <script src="./resources/functions.js"></script>
+        <script src="./resources/ol.js"></script>
+        <script src="./resources/ol-layerswitcher.js"></script>
+        <script src="layers/TERRA_20260925_30sec_Segments_5.js"></script><script src="layers/ISS_20260925_30sec_Segments_6.js"></script><script src="layers/ISS_20260925_30sec_7.js"></script><script src="layers/TERRA_20260925_30sec_8.js"></script>
+        <script src="styles/TERRA_20260925_30sec_Segments_5_style.js"></script><script src="styles/ISS_20260925_30sec_Segments_6_style.js"></script><script src="styles/ISS_20260925_30sec_7_style.js"></script><script src="styles/TERRA_20260925_30sec_8_style.js"></script>
+        <script src="./layers/layers.js" type="text/javascript"></script> 
+        <script src="./resources/Autolinker.min.js"></script>
+        <script src="./resources/qgis2web.js"></script>
+        <script>
+        /* Анимация пролёта спутников (аналог Temporal Controller из QGIS: шаг 30 с, 20 кадр/с).
+           Берёт точечные слои с полем Date_Time (МКС и TERRA) и в каждый момент показывает
+           на карте только ту точку, время которой равно текущему кадру. */
+        (function () {
+            // 1. находим точечные слои с Date_Time (в том числе внутри групп)
+            var tl = [];
+            (function walk(col) {
+                col.forEach(function (l) {
+                    if (l instanceof ol.layer.Group) { walk(l.getLayers()); return; }
+                    if (!(l instanceof ol.layer.Vector)) return;
+                    var fs = l.getSource().getFeatures();
+                    if (fs.length && fs[0].getGeometry().getType() === 'Point' && fs[0].get('Date_Time')) tl.push(l);
+                });
+            })(map.getLayers());
+            if (!tl.length) { console.error('Анимация: точечные слои с Date_Time не найдены'); return; }
+
+            // 2. номер кадра для каждой точки (время считаем как UTC)
+            var STEP = 30000, t0 = Infinity, t1 = -Infinity;
+            function ts(f) { return Date.parse(String(f.get('Date_Time')).replace(' ', 'T').replace(/Z$/, '') + 'Z'); }
+            tl.forEach(function (l) { l.getSource().getFeatures().forEach(function (f) {
+                var t = ts(f); if (t < t0) t0 = t; if (t > t1) t1 = t; }); });
+            var LAST = Math.round((t1 - t0) / STEP);
+            var sats = tl.map(function (l) {
+                var byFrame = {};
+                l.getSource().getFeatures().forEach(function (f) {
+                    var i = Math.round((ts(f) - t0) / STEP); f.set('_frame', i); byFrame[i] = f; });
+                var orig = l.getStyle(), cur = { v: 0 };
+                l.setStyle(function (f, res) { return f.get('_frame') === cur.v ? orig(f, res) : null; });
+                return { layer: l, cur: cur, byFrame: byFrame, name: (l.get('popuplayertitle') || '').split('_')[0] };
+            });
+
+            // 3. панель управления
+            var state = { pos: 0, playing: false, fps: 20, loop: false, follow: '' };
+            var box = document.createElement('div');
+            box.className = 'orbit-anim-panel';
+            box.innerHTML =
+                '<div class="oa-row"><button type="button" id="oa-play" title="Старт / пауза">&#9654;</button>' +
+                '<button type="button" id="oa-stop" title="В начало">&#9632;</button>' +
+                '<span id="oa-time" class="oa-time"></span></div>' +
+                '<input type="range" id="oa-slider" min="0" max="' + LAST + '" step="1" value="0">' +
+                '<div id="oa-info" class="oa-info"></div>' +
+                '<div class="oa-row"><label>Скорость <select id="oa-fps"><option value="5">5 кадр/с</option>' +
+                '<option value="10">10 кадр/с</option><option value="20" selected>20 кадр/с</option>' +
+                '<option value="40">40 кадр/с</option><option value="80">80 кадр/с</option></select></label>' +
+                '<label><input type="checkbox" id="oa-loop"> повтор</label>' +
+                '<label>Следить <select id="oa-follow"><option value="">нет</option>' +
+                sats.map(function (s) { return '<option value="' + s.name + '">' + s.name + '</option>'; }).join('') +
+                '</select></label></div>';
+            map.getTargetElement().appendChild(box);
+            ['mousedown', 'dblclick', 'wheel', 'touchstart', 'pointerdown', 'click'].forEach(function (ev) {
+                box.addEventListener(ev, function (e) { e.stopPropagation(); });
+            });
+            function $(id) { return box.querySelector(id); }
+            function pad(n) { return (n < 10 ? '0' : '') + n; }
+            function fmt(ms) {
+                var d = new Date(ms);
+                return pad(d.getUTCDate()) + '.' + pad(d.getUTCMonth() + 1) + '.' + d.getUTCFullYear() + ' ' +
+                       pad(d.getUTCHours()) + ':' + pad(d.getUTCMinutes()) + ':' + pad(d.getUTCSeconds()) + ' UTC';
+            }
+
+            function update() {
+                var i = Math.min(Math.floor(state.pos), LAST);
+                sats.forEach(function (s) { s.cur.v = i; s.layer.changed(); });
+                $('#oa-time').textContent = fmt(t0 + i * STEP);
+                $('#oa-slider').value = i;
+                $('#oa-play').innerHTML = state.playing ? '&#10074;&#10074;' : '&#9654;';
+                $('#oa-info').innerHTML = sats.map(function (s) {
+                    var f = s.byFrame[i]; if (!f) return '';
+                    return '<span><b>' + s.name + '</b>: ' + Number(f.get('Altitude')).toFixed(0) + ' км · ' +
+                           Number(f.get('Velocity')).toFixed(2) + ' км/с · виток ' + f.get('Orbit_Num') + '</span>';
+                }).join('');
+                if (state.follow) sats.forEach(function (s) {
+                    var f = s.byFrame[i];
+                    if (s.name === state.follow && f) map.getView().setCenter(f.getGeometry().getCoordinates());
+                });
+            }
+
+            var last = null;
+            function tick(t) {
+                if (!state.playing) { last = null; return; }
+                if (last !== null) {
+                    state.pos += (t - last) / 1000 * state.fps;
+                    if (state.pos >= LAST) { if (state.loop) state.pos = 0; else { state.pos = LAST; state.playing = false; } }
+                    update();
+                }
+                last = t;
+                if (state.playing) requestAnimationFrame(tick);
+            }
+            function play() { if (state.pos >= LAST) state.pos = 0; state.playing = true; last = null; requestAnimationFrame(tick); update(); }
+            function pause() { state.playing = false; update(); }
+
+            $('#oa-play').onclick = function () { state.playing ? pause() : play(); };
+            $('#oa-stop').onclick = function () { state.playing = false; state.pos = 0; update(); };
+            $('#oa-slider').oninput = function () { state.pos = parseInt(this.value, 10); update(); };
+            $('#oa-fps').onchange = function () { state.fps = parseFloat(this.value); };
+            $('#oa-loop').onchange = function () { state.loop = this.checked; };
+            $('#oa-follow').onchange = function () { state.follow = this.value; update(); };
+            document.addEventListener('keydown', function (e) {
+                var tag = (e.target.tagName || '').toLowerCase();
+                if (e.code === 'Space' && tag !== 'input' && tag !== 'select' && tag !== 'button') {
+                    e.preventDefault(); state.playing ? pause() : play();
+                }
+            });
+            update();
+            window.orbitAnimation = { play: play, pause: pause, state: state };
+        })();
+        </script>
+    </body>
+</html>
