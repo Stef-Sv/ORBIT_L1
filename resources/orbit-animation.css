@@ -1,0 +1,31 @@
+.orbit-anim-panel {
+    position: absolute;
+    left: 50%;
+    bottom: 28px;
+    transform: translateX(-50%);
+    width: min(560px, calc(100% - 20px));
+    box-sizing: border-box;
+    padding: 8px 12px;
+    background: rgba(248, 248, 248, .93);
+    color: #333;
+    border-radius: 6px;
+    box-shadow: 0 1px 6px rgba(0, 0, 0, .35);
+    font: 12px/1.4 sans-serif;
+    z-index: 5;
+}
+.orbit-anim-panel .oa-row { display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; }
+.orbit-anim-panel .oa-top { margin-bottom: 4px; }
+.orbit-anim-panel button {
+    width: 30px; height: 28px; padding: 0; cursor: pointer;
+    border: 1px solid #aaa; border-radius: 4px; background: #fff; color: #333; font-size: 13px;
+}
+.orbit-anim-panel button:hover { background: #e8e8e8; }
+.orbit-anim-panel .oa-time { font-weight: bold; font-size: 14px; font-variant-numeric: tabular-nums; margin-left: 4px; }
+.orbit-anim-panel input[type=range] { width: 100%; margin: 4px 0; }
+.orbit-anim-panel .oa-info { display: flex; flex-direction: column; gap: 1px; margin: 2px 0 6px; }
+.orbit-anim-panel .oa-sat i { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 5px; }
+.orbit-anim-panel .oa-opts label { display: inline-flex; align-items: center; gap: 4px; }
+.orbit-anim-panel select { font-size: 12px; }
+@media (max-width: 650px) {
+    .orbit-anim-panel { bottom: 22px; font-size: 11px; }
+}
